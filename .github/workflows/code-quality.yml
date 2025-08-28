@@ -1,0 +1,279 @@
+name: Code Quality
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  schedule:
+    # Run weekly on Sundays at 2 AM UTC
+    - cron: '0 2 * * 0'
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  security:
+    name: Security Analysis
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+        
+    - name: Set up Python ${{ env.PYTHON_VERSION }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        
+    - name: Install security tools
+      run: |
+        python -m pip install --upgrade pip
+        pip install bandit[toml] safety semgrep
+        
+    - name: Run Bandit security linter
+      run: |
+        bandit -r src/ -f json -o bandit-report.json || true
+        bandit -r src/ --severity-level medium
+        
+    - name: Check dependencies with Safety
+      run: |
+        # Generate requirements for safety check
+        pip freeze > requirements-safety.txt
+        safety check -r requirements-safety.txt --json --output safety-report.json || true
+        safety check -r requirements-safety.txt
+        
+    - name: Run Semgrep
+      run: |
+        semgrep --config=auto src/ --json --output=semgrep-report.json || true
+        
+    - name: Upload security reports
+      uses: actions/upload-artifact@v3
+      with:
+        name: security-reports
+        path: |
+          bandit-report.json
+          safety-report.json
+          semgrep-report.json
+
+  code-analysis:
+    name: Code Analysis
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python ${{ env.PYTHON_VERSION }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        
+    - name: Install analysis tools
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e .[dev]
+        pip install pylint radon vulture complexity
+        
+    - name: Run Pylint
+      run: |
+        pylint src/creativity_nn --output-format=json > pylint-report.json || true
+        pylint src/creativity_nn --fail-under=8.0 || echo "Pylint score below 8.0"
+        
+    - name: Calculate complexity with Radon
+      run: |
+        radon cc src/ --json > complexity-report.json
+        radon cc src/ --show-complexity --min=B
+        
+    - name: Check for dead code with Vulture
+      run: |
+        vulture src/ --json > vulture-report.json || true
+        vulture src/ --min-confidence 80
+        
+    - name: Upload analysis reports
+      uses: actions/upload-artifact@v3
+      with:
+        name: code-analysis-reports
+        path: |
+          pylint-report.json
+          complexity-report.json
+          vulture-report.json
+
+  dependency-check:
+    name: Dependency Analysis
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python ${{ env.PYTHON_VERSION }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        
+    - name: Install package
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e .[dev,test]
+        
+    - name: Check for outdated dependencies
+      run: |
+        pip list --outdated --format=json > outdated-deps.json
+        pip list --outdated || echo "Some dependencies may be outdated"
+        
+    - name: Generate dependency graph
+      run: |
+        pip install pipdeptree
+        pipdeptree --json > dependency-tree.json
+        pipdeptree --graph-output png > dependency-graph.png || echo "Graph generation failed"
+        
+    - name: Check license compatibility
+      run: |
+        pip install pip-licenses
+        pip-licenses --format=json --output-file=licenses.json
+        pip-licenses --format=plain
+        
+    - name: Upload dependency reports
+      uses: actions/upload-artifact@v3
+      with:
+        name: dependency-reports
+        path: |
+          outdated-deps.json
+          dependency-tree.json
+          dependency-graph.png
+          licenses.json
+
+  performance:
+    name: Performance Benchmarks
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python ${{ env.PYTHON_VERSION }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        
+    - name: Install benchmarking tools
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e .[dev,test]
+        pip install pytest-benchmark memory-profiler
+        
+    - name: Run performance benchmarks
+      run: |
+        # Create simple benchmark script
+        cat > benchmark_test.py << 'EOF'
+        import pytest
+        import torch
+        from creativity_nn import CompositionalAssemblyNetwork, AssemblyConfig
+        from creativity_nn.utils import create_sample_data, get_device
+        
+        @pytest.mark.benchmark(group="inference")
+        def test_inference_performance(benchmark):
+            device = get_device()
+            config = AssemblyConfig(total_parameters=50000)  # Small for CI
+            model = CompositionalAssemblyNetwork(config).to(device)
+            model.eval()
+            
+            data = create_sample_data(
+                batch_size=4,
+                image_size=(3, 32, 32),
+                text_max_len=64,
+                code_max_len=64
+            )
+            data = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in data.items()}
+            
+            def run_inference():
+                with torch.no_grad():
+                    return model(data)
+            
+            result = benchmark(run_inference)
+            assert isinstance(result, dict)
+        EOF
+        
+        # Run benchmark
+        pytest benchmark_test.py --benchmark-json=benchmark-results.json
+        
+    - name: Upload benchmark results
+      uses: actions/upload-artifact@v3
+      with:
+        name: performance-benchmarks
+        path: benchmark-results.json
+
+  documentation-check:
+    name: Documentation Quality
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python ${{ env.PYTHON_VERSION }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        
+    - name: Install documentation tools
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e .[dev]
+        pip install pydocstyle doc8 interrogate
+        
+    - name: Check docstring quality
+      run: |
+        pydocstyle src/creativity_nn --count --explain --add-ignore=D100,D104,D105,D107 || echo "Docstring issues found"
+        
+    - name: Check documentation coverage
+      run: |
+        interrogate src/creativity_nn --generate-badge . --fail-under=70 || echo "Documentation coverage below 70%"
+        
+    - name: Validate README and documentation
+      run: |
+        doc8 README.md MODEL_CARD.md --max-line-length=100 || echo "Documentation formatting issues found"
+        
+    - name: Check for broken links (if any)
+      run: |
+        # Simple link check for README
+        grep -o 'http[s]*://[^)]*' README.md | head -10 | while read url; do
+          echo "Checking: $url"
+          curl -s --head --fail "$url" > /dev/null || echo "Broken link: $url"
+        done || echo "Link checking completed"
+
+  report-summary:
+    name: Quality Report Summary
+    runs-on: ubuntu-latest
+    needs: [security, code-analysis, dependency-check, documentation-check]
+    if: always()
+    
+    steps:
+    - name: Download all reports
+      uses: actions/download-artifact@v3
+      
+    - name: Generate quality summary
+      run: |
+        echo "# 📊 Code Quality Report" > quality-summary.md
+        echo "" >> quality-summary.md
+        echo "## 🛡️ Security Analysis" >> quality-summary.md
+        echo "- Bandit security linting completed" >> quality-summary.md
+        echo "- Dependency vulnerability scanning completed" >> quality-summary.md
+        echo "" >> quality-summary.md
+        echo "## 🔍 Code Analysis" >> quality-summary.md
+        echo "- Pylint code quality analysis completed" >> quality-summary.md
+        echo "- Complexity analysis completed" >> quality-summary.md
+        echo "- Dead code detection completed" >> quality-summary.md
+        echo "" >> quality-summary.md
+        echo "## 📚 Documentation" >> quality-summary.md
+        echo "- Documentation quality checked" >> quality-summary.md
+        echo "- Docstring coverage analyzed" >> quality-summary.md
+        echo "" >> quality-summary.md
+        echo "Generated on: $(date)" >> quality-summary.md
+        
+        cat quality-summary.md
+        
+    - name: Upload quality summary
+      uses: actions/upload-artifact@v3
+      with:
+        name: quality-summary
+        path: quality-summary.md

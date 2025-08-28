@@ -1,0 +1,11 @@
+# Phase 2 Multi-modal Testing - Minimal Requirements for Demo
+# Core ML and Deep Learning
+torch>=2.6.0
+numpy>=1.24.0
+matplotlib>=3.8.0
+tqdm>=4.66.0
+
+# Development Tools
+pydantic>=2.5.0
+pyyaml>=6.0.0
+
