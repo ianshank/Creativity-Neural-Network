@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "creativity-neural-network"
-version = "0.1.0"
-description = "100M Parameter Multi-modal Compositional Assembly Neural Network for Creative AI"
+version = "0.2.0"
+description = "100M Parameter Multi-modal Compositional Assembly Neural Network for Creative AI (JAX/Flax)"
 readme = "README.md"
 license = {text = "Apache-2.0"}
 authors = [
@@ -20,7 +20,8 @@ keywords = [
     "creativity",
     "compositional",
     "assembly",
-    "pytorch",
+    "jax",
+    "flax",
     "transformer",
     "vision",
     "nlp",
@@ -32,18 +33,20 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 dependencies = [
-    "torch>=2.0.0",
+    "jax>=0.4.20",
+    "jaxlib>=0.4.20",
+    "flax>=0.8.0",
+    "optax>=0.1.7",
     "numpy>=1.24.0",
-    "pydantic>=2.0.0",
     "pyyaml>=6.0.0",
     "tqdm>=4.65.0",
 ]
@@ -51,7 +54,9 @@ dependencies = [
 [project.optional-dependencies]
 # Core inference dependencies (minimal for production)
 inference = [
-    "torch>=2.0.0",
+    "jax>=0.4.20",
+    "jaxlib>=0.4.20",
+    "flax>=0.8.0",
     "numpy>=1.24.0",
     "pyyaml>=6.0.0",
 ]
@@ -84,7 +89,6 @@ dev = [
 security = [
     "bandit[toml]>=1.7.5",
     "safety>=2.3.0",
-    "semgrep>=1.45.0",
 ]
 
 # Code quality dependencies
@@ -93,8 +97,6 @@ quality = [
     "radon>=6.0.0",
     "vulture>=2.10.0",
     "pydocstyle>=6.3.0",
-    "doc8>=1.1.1",
-    "interrogate>=1.5.0",
 ]
 
 # Visualization dependencies
@@ -109,34 +111,24 @@ docs = [
     "sphinx>=7.2.0",
     "sphinx-rtd-theme>=1.3.0",
     "myst-parser>=2.0.0",
-    "nbconvert>=7.10.0",
-    "pandoc>=2.3.0",
 ]
 
-# Build dependencies
-build = [
-    "build>=1.0.0",
-    "twine>=4.0.0",
-    "check-manifest>=0.49.0",
-    "wheel>=0.41.0",
-]
-
-# Full ML dependencies
+# Full ML dependencies (includes HuggingFace Flax models)
 full = [
     "transformers>=4.30.0",
-    "diffusers>=0.20.0",
-    "accelerate>=0.20.0",
-    "sentence-transformers>=2.2.0",
-    "pillow>=10.0.0",
-    "opencv-python>=4.8.0",
-    "timm>=0.9.0",
+    "orbax-checkpoint>=0.5.0",
     "wandb>=0.15.0",
     "tensorboard>=2.14.0",
 ]
 
+# GPU support
+gpu = [
+    "jax[cuda12]>=0.4.20",
+]
+
 # All dependencies for complete development environment
 all = [
-    "creativity-neural-network[test,dev,security,quality,viz,docs,build,full]",
+    "creativity-neural-network[test,dev,security,quality,viz,docs,full]",
 ]
 
 [project.urls]
@@ -152,11 +144,11 @@ creativity-nn = "creativity_nn.infer:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-creativity_nn = ["*.yaml", "*.yml", "*.json"]
+creativity_nn = ["*.yaml", "*.yml", "*.json", "*.md"]
 
 [tool.black]
 line-length = 88
-target-version = ['py38', 'py39', 'py310', 'py311']
+target-version = ['py39', 'py310', 'py311', 'py312']
 include = '\.pyi?$'
 extend-exclude = '''
 /(
@@ -173,7 +165,7 @@ extend-exclude = '''
 '''
 
 [tool.ruff]
-target-version = "py38"
+target-version = "py39"
 line-length = 88
 select = [
     "E",  # pycodestyle errors
@@ -195,7 +187,7 @@ ignore = [
 "tests/**/*" = ["B011"]
 
 [tool.mypy]
-python_version = "3.8"
+python_version = "3.9"
 check_untyped_defs = true
 disallow_any_generics = true
 disallow_incomplete_defs = true
