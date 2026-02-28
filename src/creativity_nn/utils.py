@@ -1,12 +1,13 @@
 """
-Utility functions for Creativity Neural Network
+Utility functions for Creativity Neural Network (JAX version)
 
-Provides configuration loading, model saving/loading, and sample data generation.
+Provides configuration loading, model saving/loading, sample data generation,
+and JAX-compatible device/memory utilities.
 """
 
-import os
 import yaml
-import torch
+import jax
+import jax.numpy as jnp
 import numpy as np
 from pathlib import Path
 from typing import Dict, Any, Tuple, Optional
@@ -14,21 +15,21 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+
 def load_config(config_path: str) -> Dict[str, Any]:
-    """Load configuration from YAML file"""
+    """Load configuration from YAML file."""
     config_path = Path(config_path)
-    
+
     if not config_path.exists():
-        # Try relative to package
         package_dir = Path(__file__).parent.parent.parent
         config_path = package_dir / "configs" / "phase2_config.yaml"
-    
+
     if not config_path.exists():
         logger.warning(f"Config file not found: {config_path}. Using default config.")
         return get_default_config()
-    
+
     try:
-        with open(config_path, 'r') as f:
+        with open(config_path, "r") as f:
             config = yaml.safe_load(f)
         return config
     except Exception as e:
@@ -37,162 +38,198 @@ def load_config(config_path: str) -> Dict[str, Any]:
 
 
 def get_default_config() -> Dict[str, Any]:
-    """Get default configuration for the model"""
+    """Get default configuration for the model."""
     return {
-        'model': {
-            'total_parameters': 100000000,
-            'assembly_patterns': {
-                'recursive_composition': True,
-                'geometric_constraints': True,
-                'crystalline_structure': True,
-                'quantum_superposition': True
+        "model": {
+            "total_parameters": 100000000,
+            "assembly_patterns": {
+                "recursive_composition": True,
+                "geometric_constraints": True,
+                "crystalline_structure": True,
+                "quantum_superposition": True,
             },
-            'encoders': {
-                'image': {
-                    'type': 'CrystallineVisionTransformer',
-                    'parameters': 30000000,
-                    'embed_dim': 768
+            "encoders": {
+                "image": {
+                    "type": "CrystallineVisionTransformer",
+                    "parameters": 30000000,
+                    "embed_dim": 768,
                 },
-                'text': {
-                    'type': 'GeometricConstraintBERT',
-                    'parameters': 35000000,
-                    'hidden_size': 768
+                "text": {
+                    "type": "GeometricConstraintBERT",
+                    "parameters": 35000000,
+                    "hidden_size": 768,
                 },
-                'code': {
-                    'type': 'RecursiveCompositionCodeBERT', 
-                    'parameters': 35000000,
-                    'hidden_size': 768
-                }
-            }
+                "code": {
+                    "type": "RecursiveCompositionCodeBERT",
+                    "parameters": 35000000,
+                    "hidden_size": 768,
+                },
+            },
         },
-        'training': {
-            'batch_size': 32,
-            'learning_rate': 1e-4,
-            'epochs': 100
-        }
+        "training": {
+            "batch_size": 32,
+            "learning_rate": 1e-4,
+            "epochs": 100,
+        },
     }
 
 
-def save_model(model: torch.nn.Module, path: str, config: Optional[Dict[str, Any]] = None):
-    """Save model weights and configuration"""
+def save_model(params: Any, path: str, config: Optional[Dict[str, Any]] = None):
+    """Save model parameters and configuration using Flax serialization."""
+    import flax.serialization
+
     save_path = Path(path)
     save_path.parent.mkdir(parents=True, exist_ok=True)
-    
-    # Save model state dict
-    model_path = save_path.with_suffix('.pth')
-    torch.save({
-        'model_state_dict': model.state_dict(),
-        'model_class': model.__class__.__name__,
-        'config': config
-    }, model_path)
-    
-    logger.info(f"Model saved to {model_path}")
-    
-    # Save config separately if provided
+
+    params_path = save_path.with_suffix(".msgpack")
+    with open(params_path, "wb") as f:
+        f.write(flax.serialization.to_bytes(params))
+
+    logger.info(f"Model saved to {params_path}")
+
     if config:
-        config_path = save_path.with_suffix('.yaml')
-        with open(config_path, 'w') as f:
+        config_path = save_path.with_suffix(".yaml")
+        with open(config_path, "w") as f:
             yaml.dump(config, f, default_flow_style=False)
         logger.info(f"Config saved to {config_path}")
 
 
-def load_model(model_class, path: str, device: str = "cpu") -> Tuple[torch.nn.Module, Dict[str, Any]]:
-    """Load model weights and configuration"""
+def load_model(
+    model_class, path: str, config=None
+) -> Tuple[Any, Dict[str, Any]]:
+    """Load model parameters and configuration."""
+    import flax.serialization
+
     load_path = Path(path)
-    
-    if load_path.suffix != '.pth':
-        load_path = load_path.with_suffix('.pth')
-    
+
+    if load_path.suffix != ".msgpack":
+        load_path = load_path.with_suffix(".msgpack")
+
     if not load_path.exists():
         raise FileNotFoundError(f"Model file not found: {load_path}")
-    
-    # Load checkpoint
-    checkpoint = torch.load(load_path, map_location=device)
-    config = checkpoint.get('config', get_default_config())
-    
-    # Create model instance
-    from .models import AssemblyConfig
-    assembly_config = AssemblyConfig()
-    model = model_class(assembly_config)
-    
-    # Load state dict
-    model.load_state_dict(checkpoint['model_state_dict'])
-    model.to(device)
-    model.eval()
-    
+
+    with open(load_path, "rb") as f:
+        params = flax.serialization.from_bytes(None, f.read())
+
+    config_path = load_path.with_suffix(".yaml")
+    if config_path.exists():
+        with open(config_path, "r") as f:
+            loaded_config = yaml.safe_load(f)
+    else:
+        loaded_config = get_default_config()
+
     logger.info(f"Model loaded from {load_path}")
-    
-    return model, config
+
+    return params, loaded_config
 
 
-def create_sample_data(batch_size: int = 4, 
-                      image_size: Tuple[int, int, int] = (3, 224, 224),
-                      text_max_len: int = 512,
-                      code_max_len: int = 1024) -> Dict[str, torch.Tensor]:
-    """Create sample data for testing and demonstration"""
-    
-    # Create sample image data
-    image_data = torch.randn(batch_size, *image_size)
-    
-    # Create sample text token IDs (simulated)
-    text_data = torch.randint(0, 30522, (batch_size, text_max_len))  # BERT vocab size
-    text_attention_mask = torch.ones(batch_size, text_max_len)
-    
-    # Create sample code token IDs (simulated) 
-    code_data = torch.randint(0, 50000, (batch_size, code_max_len))  # CodeBERT vocab size
-    code_attention_mask = torch.ones(batch_size, code_max_len)
-    
+def create_sample_data(
+    batch_size: int = 4,
+    image_size: Tuple[int, ...] = (224, 224, 3),
+    text_max_len: int = 512,
+    code_max_len: int = 1024,
+    rng_key: Optional[jnp.ndarray] = None,
+) -> Dict[str, jnp.ndarray]:
+    """Create sample data for testing and demonstration.
+
+    Returns JAX arrays in NHWC format (JAX convention for images).
+    """
+    if rng_key is None:
+        rng_key = jax.random.PRNGKey(42)
+
+    k1, k2, k3 = jax.random.split(rng_key, 3)
+
+    image_data = jax.random.normal(k1, (batch_size, *image_size))
+    text_data = jax.random.randint(k2, (batch_size, text_max_len), 0, 30522)
+    text_attention_mask = jnp.ones((batch_size, text_max_len))
+    code_data = jax.random.randint(k3, (batch_size, code_max_len), 0, 50000)
+    code_attention_mask = jnp.ones((batch_size, code_max_len))
+
     return {
-        'image': image_data,
-        'text': text_data,
-        'text_attention_mask': text_attention_mask,
-        'code': code_data,
-        'code_attention_mask': code_attention_mask
+        "image": image_data,
+        "text": text_data,
+        "text_attention_mask": text_attention_mask,
+        "code": code_data,
+        "code_attention_mask": code_attention_mask,
     }
 
 
 def setup_logging(log_level: str = "INFO") -> None:
-    """Setup logging configuration"""
+    """Setup logging configuration."""
     logging.basicConfig(
         level=getattr(logging, log_level.upper()),
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        handlers=[logging.StreamHandler()]
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        handlers=[logging.StreamHandler()],
     )
 
 
 def get_device() -> str:
-    """Get the best available device for computation"""
-    if torch.cuda.is_available():
-        return "cuda"
-    elif hasattr(torch.backends, 'mps') and torch.backends.mps.is_available():
-        return "mps" 
-    else:
-        return "cpu"
+    """Get the best available JAX backend device."""
+    return jax.default_backend()
 
 
-def count_parameters(model: torch.nn.Module) -> int:
-    """Count the number of trainable parameters in a model"""
-    return sum(p.numel() for p in model.parameters() if p.requires_grad)
+def count_parameters(params) -> int:
+    """Count the number of parameters in a JAX parameter tree."""
+    if params is None:
+        raise TypeError("Cannot count parameters of None")
+    return sum(x.size for x in jax.tree_util.tree_leaves(params))
 
 
 def memory_usage() -> Dict[str, float]:
-    """Get current memory usage statistics"""
+    """Get current memory usage statistics for JAX devices."""
     stats = {}
-    
-    if torch.cuda.is_available():
-        stats['cuda_allocated'] = torch.cuda.memory_allocated() / 1024**3  # GB
-        stats['cuda_reserved'] = torch.cuda.memory_reserved() / 1024**3   # GB
-        stats['cuda_max_allocated'] = torch.cuda.max_memory_allocated() / 1024**3  # GB
-    
+    devices = jax.devices()
+    for i, device in enumerate(devices):
+        try:
+            mem_stats = device.memory_stats()
+            if mem_stats:
+                stats[f"{device.platform}_{i}_bytes_in_use"] = (
+                    mem_stats.get("bytes_in_use", 0) / 1024**3
+                )
+        except Exception:
+            pass
     return stats
 
 
-def set_seed(seed: int = 42) -> None:
-    """Set random seeds for reproducibility"""
-    torch.manual_seed(seed)
-    torch.cuda.manual_seed_all(seed)
+def set_seed(seed: int = 42) -> jnp.ndarray:
+    """Create a JAX PRNG key from a seed.
+
+    Unlike PyTorch, JAX uses explicit PRNG keys rather than global state.
+    Returns a JAX PRNGKey for use with jax.random functions.
+    """
     np.random.seed(seed)
-    
-    # Set deterministic behavior (may impact performance)
-    torch.backends.cudnn.deterministic = True
-    torch.backends.cudnn.benchmark = False
+    return jax.random.PRNGKey(seed)
+
+
+def validate_config(config: Dict[str, Any]) -> bool:
+    """Validate configuration dictionary has required fields."""
+    required_keys = ["model"]
+    for key in required_keys:
+        if key not in config:
+            return False
+
+    model_config = config.get("model", {})
+    if "encoders" in model_config:
+        for modality in ["image", "text", "code"]:
+            if modality not in model_config["encoders"]:
+                return False
+    return True
+
+
+def format_size(num_bytes: int) -> str:
+    """Format byte count as human-readable string."""
+    for unit in ["B", "KB", "MB", "GB", "TB"]:
+        if abs(num_bytes) < 1024.0:
+            return f"{num_bytes:.1f} {unit}"
+        num_bytes /= 1024.0
+    return f"{num_bytes:.1f} PB"
+
+
+def get_model_info(params) -> Dict[str, Any]:
+    """Get model information from parameter tree."""
+    num_params = count_parameters(params)
+    return {
+        "total_parameters": num_params,
+        "total_parameters_formatted": format_size(num_params * 4),
+        "num_leaves": len(jax.tree_util.tree_leaves(params)),
+    }
